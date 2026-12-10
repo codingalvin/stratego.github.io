@@ -18,7 +18,7 @@ input{padding:8px;border-radius:4px;border:0;width:130px;font:700 16px Georgia,s
 #lobby,#game{width:100%;max-width:640px;text-align:center}
 .row{margin:12px 0;display:flex;gap:8px;justify-content:center;flex-wrap:wrap;align-items:center}
 #grid{display:grid;grid-template-columns:repeat(10,1fr);gap:2px;background:#0f130c;padding:2px;border-radius:4px}
-.c{aspect-ratio:1;background:var(--grass);display:flex;align-items:center;justify-content:center;border-radius:2px;cursor:pointer}
+.c{aspect-ratio:1;position:relative;background:var(--grass);display:flex;align-items:center;justify-content:center;border-radius:2px;cursor:pointer}
 .c.zone{background:var(--zone)}
 .c.lake{background:var(--lake);cursor:default}
 .c.sel{box-shadow:inset 0 0 0 3px #fff}
@@ -34,6 +34,12 @@ input{padding:8px;border-radius:4px;border:0;width:130px;font:700 16px Georgia,s
 #tray button.on{background:var(--gold);color:#241d08;font-weight:700}
 #msg{min-height:44px;font-size:16px}
 .rules{font-size:13px;opacity:.75;margin-top:14px}
+.c.boom{animation:shake .4s}
+.c.boom::after{content:'💥';position:absolute;font-size:clamp(20px,7vw,40px);animation:pop 1s ease-out forwards;pointer-events:none}
+@keyframes pop{0%{transform:scale(.2);opacity:1}60%{transform:scale(1.4);opacity:1}100%{transform:scale(1.8);opacity:0}}
+@keyframes shake{25%{transform:translateX(-3px)}75%{transform:translateX(3px)}}
+#banner{position:fixed;left:50%;top:14%;transform:translateX(-50%);background:rgba(20,10,5,.93);border:2px solid var(--gold);padding:12px 20px;border-radius:6px;font-size:20px;font-weight:700;z-index:9;max-width:90vw;text-align:center}
+@media(prefers-reduced-motion:reduce){.c.boom,.c.boom::after{animation:none}}
 </style>
 </head>
 <body>
@@ -48,6 +54,8 @@ input{padding:8px;border-radius:4px;border:0;width:130px;font:700 16px Georgia,s
 
 <div id="game" hidden>
   <p id="you"></p>
+  <div class="row"><button id="mute">Sound: on</button></div>
+  <div id="banner" hidden role="alert"></div>
   <div id="grid"></div>
   <p id="msg" role="status"></p>
   <div id="setupbar">
@@ -55,6 +63,7 @@ input{padding:8px;border-radius:4px;border:0;width:130px;font:700 16px Georgia,s
     <div class="row"><button id="rand">Randomize</button><button id="ready">Ready</button></div>
   </div>
   <p class="rules">Scout (2) moves any distance in a straight line. Miner (3) defuses bombs. Spy (S) defeats the Marshal only when the Spy attacks. Flag and Bombs cannot move.</p>
+  <p class="rules" id="legend"></p>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
@@ -68,7 +77,30 @@ const $=id=>document.getElementById(id);
 const sym=r=>r==0?'🚩':r==11?'💣':r==1?'S':r;
 const lake=(r,c)=>(r==3||r==4)&&[2,3,6,7].includes(c);
 const fl=p=>[R-1-p[0],C-1-p[1]];
+$('legend').innerHTML='<b>Pieces</b> (a higher number wins; the number shows on each piece):<br>'+ARMY.map((n,i)=>sym(i)+' '+NAMES[i]+' ×'+n).join(' &nbsp;|&nbsp; ');
 let peer,conn,host,me,opp,board,left,sel,phase,myTurn,myReady,oppReady,from=null,mv=[];
+let fxc=[],actx,muted=false,last=Date.now();
+function beep(f,d,type,v,t0){
+  if(muted)return;
+  try{
+    actx=actx||new(window.AudioContext||window.webkitAudioContext)();
+    const n=actx.currentTime+(t0||0),o=actx.createOscillator(),g=actx.createGain();
+    o.type=type;o.frequency.value=f;
+    g.gain.setValueAtTime(v,n);g.gain.exponentialRampToValueAtTime(.001,n+d);
+    o.connect(g);g.connect(actx.destination);o.start(n);o.stop(n+d);
+  }catch(e){}
+}
+const sMove=()=>beep(520,.08,'triangle',.1);
+const sHit=()=>{beep(140,.35,'sawtooth',.14);beep(90,.45,'square',.1,.05)};
+const sWin=()=>[523,659,784,1047].forEach((f,i)=>beep(f,.25,'triangle',.12,i*.15));
+const sLose=()=>[392,330,262,196].forEach((f,i)=>beep(f,.3,'sawtooth',.09,i*.2));
+function boom(cells,txt){
+  fxc=cells;sHit();
+  const b=$('banner');b.textContent='💥 '+txt;b.hidden=false;render();
+  clearTimeout(boom.a);clearTimeout(boom.b);
+  boom.a=setTimeout(()=>{fxc=[];if(phase!='setup')render()},1100);
+  boom.b=setTimeout(()=>{b.hidden=true},2800);
+}
 
 const setMsg=s=>$('msg').textContent=s;
 const send=o=>{if(conn&&conn.open)conn.send(o)};
@@ -80,6 +112,7 @@ function render(){
     if(lake(r,c))k+=' lake';else if(phase=='setup'&&r>=5)k+=' zone';
     if(from&&from[0]==r&&from[1]==c)k+=' sel';
     if(mv.some(m=>m[0]==r&&m[1]==c))k+=p?' atk':' mv';
+    if(fxc.some(m=>m[0]==r&&m[1]==c))k+=' boom';
     let i='';
     if(p){
       const show=p.own||p.rank!=null;
@@ -120,10 +153,10 @@ function fight(a,d){
   return a>d?'att':a<d?'def':'tie';
 }
 
-function end(t){phase='over';myTurn=false;from=null;mv=[];setMsg(t);render()}
+function end(t,w){phase='over';myTurn=false;from=null;mv=[];setMsg(t);render();if(w===true)sWin();else if(w===false)sLose()}
 function turn(t){
-  myTurn=true;from=null;mv=[];
-  if(!hasMoves()){send({t:'lost'});end('You have no legal moves. You lose.');return}
+  myTurn=true;from=null;mv=[];last=Date.now();
+  if(!hasMoves()){send({t:'lost'});end('You have no legal moves. You lose.',false);return}
   setMsg(t+' Your move.');render();
 }
 
@@ -144,6 +177,7 @@ function doMove(t){
     send({t:'move',f:fl(f),to:fl(t),s:Math.abs(t[0]-f[0])+Math.abs(t[1]-f[1])>1});
   }
   from=null;mv=[];
+  if(!x)sMove();last=Date.now();
   setMsg(x?'Attacking...':"Opponent's move.");
   render();
 }
@@ -151,38 +185,40 @@ function doMove(t){
 function onData(m){
   if(m.t=='ready'){oppReady=true;tryStart()}
   else if(m.t=='move'){
-    const f=fl(m.f),t=fl(m.to),p=board[f[0]][f[1]];
+    const f=m.f,t=m.to,p=board[f[0]][f[1]];
     if(m.s)p.rank=2;
     board[t[0]][t[1]]=p;board[f[0]][f[1]]=null;
-    turn('Opponent moved.');
+    sMove();turn('Opponent moved.');
   }
   else if(m.t=='attack'){
-    const f=fl(m.f),t=fl(m.to),mine=board[t[0]][t[1]],foe=board[f[0]][f[1]];
+    const f=m.f,t=m.to,mine=board[t[0]][t[1]],foe=board[f[0]][f[1]];
     const d=mine.rank,a=m.a,res=fight(a,d);
     foe.rank=a;
     send({t:'result',f:m.f,to:m.to,d,res,o:d==0});
-    const txt=`Their ${NAMES[a]} attacked your ${NAMES[d]}: `+(res=='att'?'you lost your piece.':res=='def'?'their piece is lost.':'both are lost.');
+    const txt=res=='att'?`Their ${NAMES[a]} captured your ${NAMES[d]}!`:res=='def'?`Their ${NAMES[a]} was defeated by your ${NAMES[d]}!`:`Their ${NAMES[a]} and your ${NAMES[d]} destroyed each other!`;
     board[f[0]][f[1]]=null;
     if(res=='att')board[t[0]][t[1]]=foe;
     else if(res=='tie')board[t[0]][t[1]]=null;
-    if(d==0)end('Your flag was captured. You lose.');else turn(txt);
+    boom([t],txt);
+    if(d==0)end('Your flag was captured. You lose.',false);else turn(txt);
   }
   else if(m.t=='result'){
     const f=fl(m.f),t=fl(m.to),mine=board[f[0]][f[1]];
     board[f[0]][f[1]]=null;
-    const txt=`Your ${NAMES[mine.rank]} attacked their ${NAMES[m.d]}: `+(m.res=='att'?'you won.':m.res=='def'?'you lost your piece.':'both are lost.');
+    const txt=m.res=='att'?`Your ${NAMES[mine.rank]} captured their ${NAMES[m.d]}!`:m.res=='def'?`Your ${NAMES[mine.rank]} was defeated by their ${NAMES[m.d]}!`:`Your ${NAMES[mine.rank]} and their ${NAMES[m.d]} destroyed each other!`;
     if(m.res=='att')board[t[0]][t[1]]=mine;
     else if(m.res=='tie')board[t[0]][t[1]]=null;
     else board[t[0]][t[1]].rank=m.d;
-    if(m.o)end('You captured the flag. You win!');
+    boom([t],txt);
+    if(m.o)end('You captured the flag. You win!',true);
     else{from=null;mv=[];setMsg(txt+" Opponent's move.");render()}
   }
-  else if(m.t=='lost')end('Your opponent has no legal moves. You win!');
+  else if(m.t=='lost')end('Your opponent has no legal moves. You win!',true);
 }
 
 function startSetup(){
   board=Array.from({length:R},()=>Array(C).fill(null));
-  left=[...ARMY];sel=2;phase='setup';myReady=false;oppReady=false;from=null;mv=[];
+  last=Date.now();left=[...ARMY];sel=2;phase='setup';myReady=false;oppReady=false;from=null;mv=[];
   $('lobby').hidden=true;$('game').hidden=false;
   $('you').textContent='You are '+me.toUpperCase()+'. Your pieces are at the bottom.';
   setMsg('Place all your pieces in your three rows, then press Ready.');
@@ -227,6 +263,15 @@ $('ready').onclick=()=>{
   setMsg('Waiting for your opponent to finish setup...');
   render();tryStart();
 };
+
+$('mute').onclick=()=>{muted=!muted;$('mute').textContent='Sound: '+(muted?'off':'on')};
+// Games left idle for 24 hours are closed automatically.
+setInterval(()=>{
+  if(conn&&phase&&phase!='over'&&Date.now()-last>864e5){
+    end('This game was idle for 24 hours and has been closed.');
+    try{conn.close()}catch(e){}
+  }
+},60000);
 
 $('host').onclick=()=>{
   host=true;me='red';opp='blue';
