@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stratego Online</title>
+<style>
+:root{--bg:#1c2117;--ink:#f0ead6;--red:#b5332a;--blue:#2d5ea6;--gold:#d8b24a;--grass:#6d8749;--zone:#7f9c58;--lake:#2b6a99}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Georgia,'Times New Roman',serif;display:flex;flex-direction:column;align-items:center;padding:14px}
+h1{margin:6px 0 2px;font-size:30px;font-weight:700;letter-spacing:.04em}
+p{margin:6px 0}
+button{background:var(--gold);color:#241d08;border:0;border-radius:4px;padding:8px 14px;font:700 14px Georgia,serif;cursor:pointer}
+button:disabled{opacity:.4;cursor:default}
+button:focus-visible,input:focus-visible{outline:3px solid #fff}
+input{padding:8px;border-radius:4px;border:0;width:130px;font:700 16px Georgia,serif;text-transform:uppercase;text-align:center}
+#lobby,#game{width:100%;max-width:640px;text-align:center}
+.row{margin:12px 0;display:flex;gap:8px;justify-content:center;flex-wrap:wrap;align-items:center}
+#grid{display:grid;grid-template-columns:repeat(10,1fr);gap:2px;background:#0f130c;padding:2px;border-radius:4px}
+.c{aspect-ratio:1;background:var(--grass);display:flex;align-items:center;justify-content:center;border-radius:2px;cursor:pointer}
+.c.zone{background:var(--zone)}
+.c.lake{background:var(--lake);cursor:default}
+.c.sel{box-shadow:inset 0 0 0 3px #fff}
+.c.mv{box-shadow:inset 0 0 0 3px var(--gold)}
+.c.atk{box-shadow:inset 0 0 0 3px #ff6b4a}
+.p{width:88%;height:88%;border-radius:4px;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:clamp(11px,3.8vw,20px);line-height:1}
+.p small{font-size:clamp(6px,1.7vw,9px);font-weight:400;margin-top:1px}
+.p.red{background:var(--red)}
+.p.blue{background:var(--blue)}
+.p.foe:empty{background-image:repeating-linear-gradient(45deg,transparent 0 4px,rgba(0,0,0,.18) 4px 8px)}
+#tray{display:flex;flex-wrap:wrap;gap:6px;justify-content:center}
+#tray button{background:#37402c;color:var(--ink);padding:6px 9px;font-weight:400;font-size:13px}
+#tray button.on{background:var(--gold);color:#241d08;font-weight:700}
+#msg{min-height:44px;font-size:16px}
+.rules{font-size:13px;opacity:.75;margin-top:14px}
+</style>
+</head>
+<body>
+<h1>Stratego Online</h1>
+
+<div id="lobby">
+  <p>Two players, two devices. One creates a game and shares the code; the other joins with it.</p>
+  <div class="row"><button id="host">Create game</button></div>
+  <div class="row"><input id="code" placeholder="CODE" maxlength="5" aria-label="Game code"><button id="join">Join game</button></div>
+  <p id="lmsg" role="status"></p>
+</div>
+
+<div id="game" hidden>
+  <p id="you"></p>
+  <div id="grid"></div>
+  <p id="msg" role="status"></p>
+  <div id="setupbar">
+    <div id="tray"></div>
+    <div class="row"><button id="rand">Randomize</button><button id="ready">Ready</button></div>
+  </div>
+  <p class="rules">Scout (2) moves any distance in a straight line. Miner (3) defuses bombs. Spy (S) defeats the Marshal only when the Spy attacks. Flag and Bombs cannot move.</p>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<script>
+// Piece counts by rank. Index = rank: 0 Flag, 1 Spy, 2 Scout, 3 Miner, 4 Sergeant, 5 Lieutenant, 6 Captain, 7 Major, 8 Colonel, 9 General, 10 Marshal, 11 Bomb.
+// Edit this list to match the piece chart printed on your board.
+const ARMY=[1,1,5,3,3,3,2,2,2,1,1,6];
+const NAMES=['Flag','Spy','Scout','Miner','Sergeant','Lieutenant','Captain','Major','Colonel','General','Marshal','Bomb'];
+const R=8,C=10;
+const $=id=>document.getElementById(id);
+const sym=r=>r==0?'🚩':r==11?'💣':r==1?'S':r;
+const lake=(r,c)=>(r==3||r==4)&&[2,3,6,7].includes(c);
+const fl=p=>[R-1-p[0],C-1-p[1]];
+let peer,conn,host,me,opp,board,left,sel,phase,myTurn,myReady,oppReady,from=null,mv=[];
+
+const setMsg=s=>$('msg').textContent=s;
+const send=o=>{if(conn&&conn.open)conn.send(o)};
+
+function render(){
+  let h='';
+  for(let r=0;r<R;r++)for(let c=0;c<C;c++){
+    const p=board[r][c];let k='c';
+    if(lake(r,c))k+=' lake';else if(phase=='setup'&&r>=5)k+=' zone';
+    if(from&&from[0]==r&&from[1]==c)k+=' sel';
+    if(mv.some(m=>m[0]==r&&m[1]==c))k+=p?' atk':' mv';
+    let i='';
+    if(p){
+      const show=p.own||p.rank!=null;
+      i=`<div class="p ${p.own?me:opp}${p.own?'':' foe'}">${show?sym(p.rank)+'<small>'+NAMES[p.rank].slice(0,4)+'</small>':''}</div>`;
+    }
+    h+=`<div class="${k}" data-r="${r}" data-c="${c}">${i}</div>`;
+  }
+  $('grid').innerHTML=h;
+  $('setupbar').hidden=phase!='setup';
+  if(phase=='setup'){
+    $('tray').innerHTML=ARMY.map((_,i)=>`<button data-i="${i}" class="${sel==i?'on':''}" ${left[i]&&!myReady?'':'disabled'}>${sym(i)} ${NAMES[i]} ×${left[i]}</button>`).join('');
+    $('ready').disabled=myReady||left.some(n=>n>0);
+    $('rand').disabled=myReady;
+  }
+}
+
+function legal(r,c){
+  const p=board[r][c],out=[];
+  if(!p||!p.own||p.rank==0||p.rank==11)return out;
+  for(const[dr,dc]of[[1,0],[-1,0],[0,1],[0,-1]]){
+    let y=r+dr,x=c+dc;
+    while(y>=0&&y<R&&x>=0&&x<C&&!lake(y,x)){
+      const t=board[y][x];
+      if(t&&t.own)break;
+      out.push([y,x]);
+      if(t||p.rank!=2)break;
+      y+=dr;x+=dc;
+    }
+  }
+  return out;
+}
+const hasMoves=()=>board.some((row,r)=>row.some((p,c)=>p&&p.own&&legal(r,c).length));
+
+function fight(a,d){
+  if(d==0)return'att';
+  if(d==11)return a==3?'att':'def';
+  if(a==1&&d==10)return'att';
+  return a>d?'att':a<d?'def':'tie';
+}
+
+function end(t){phase='over';myTurn=false;from=null;mv=[];setMsg(t);render()}
+function turn(t){
+  myTurn=true;from=null;mv=[];
+  if(!hasMoves()){send({t:'lost'});end('You have no legal moves. You lose.');return}
+  setMsg(t+' Your move.');render();
+}
+
+function tryStart(){
+  if(!(myReady&&oppReady))return;
+  for(let r=0;r<3;r++)for(let c=0;c<C;c++)board[r][c]={own:false,rank:null};
+  phase='play';myTurn=host;
+  setMsg(host?'Battle begins. Red moves first, so you go first.':'Battle begins. Red moves first; wait for your opponent.');
+  render();
+}
+
+function doMove(t){
+  const f=from,p=board[f[0]][f[1]],x=board[t[0]][t[1]];
+  myTurn=false;
+  if(x)send({t:'attack',f:fl(f),to:fl(t),a:p.rank});
+  else{
+    board[t[0]][t[1]]=p;board[f[0]][f[1]]=null;
+    send({t:'move',f:fl(f),to:fl(t),s:Math.abs(t[0]-f[0])+Math.abs(t[1]-f[1])>1});
+  }
+  from=null;mv=[];
+  setMsg(x?'Attacking...':"Opponent's move.");
+  render();
+}
+
+function onData(m){
+  if(m.t=='ready'){oppReady=true;tryStart()}
+  else if(m.t=='move'){
+    const f=fl(m.f),t=fl(m.to),p=board[f[0]][f[1]];
+    if(m.s)p.rank=2;
+    board[t[0]][t[1]]=p;board[f[0]][f[1]]=null;
+    turn('Opponent moved.');
+  }
+  else if(m.t=='attack'){
+    const f=fl(m.f),t=fl(m.to),mine=board[t[0]][t[1]],foe=board[f[0]][f[1]];
+    const d=mine.rank,a=m.a,res=fight(a,d);
+    foe.rank=a;
+    send({t:'result',f:m.f,to:m.to,d,res,o:d==0});
+    const txt=`Their ${NAMES[a]} attacked your ${NAMES[d]}: `+(res=='att'?'you lost your piece.':res=='def'?'their piece is lost.':'both are lost.');
+    board[f[0]][f[1]]=null;
+    if(res=='att')board[t[0]][t[1]]=foe;
+    else if(res=='tie')board[t[0]][t[1]]=null;
+    if(d==0)end('Your flag was captured. You lose.');else turn(txt);
+  }
+  else if(m.t=='result'){
+    const f=fl(m.f),t=fl(m.to),mine=board[f[0]][f[1]];
+    board[f[0]][f[1]]=null;
+    const txt=`Your ${NAMES[mine.rank]} attacked their ${NAMES[m.d]}: `+(m.res=='att'?'you won.':m.res=='def'?'you lost your piece.':'both are lost.');
+    if(m.res=='att')board[t[0]][t[1]]=mine;
+    else if(m.res=='tie')board[t[0]][t[1]]=null;
+    else board[t[0]][t[1]].rank=m.d;
+    if(m.o)end('You captured the flag. You win!');
+    else{from=null;mv=[];setMsg(txt+" Opponent's move.");render()}
+  }
+  else if(m.t=='lost')end('Your opponent has no legal moves. You win!');
+}
+
+function startSetup(){
+  board=Array.from({length:R},()=>Array(C).fill(null));
+  left=[...ARMY];sel=2;phase='setup';myReady=false;oppReady=false;from=null;mv=[];
+  $('lobby').hidden=true;$('game').hidden=false;
+  $('you').textContent='You are '+me.toUpperCase()+'. Your pieces are at the bottom.';
+  setMsg('Place all your pieces in your three rows, then press Ready.');
+  render();
+}
+
+function wire(c){
+  conn=c;
+  const go=()=>{
+    startSetup();
+    c.on('data',onData);
+    c.on('close',()=>{if(phase!='over')end('Your opponent disconnected.')});
+  };
+  c.open?go():c.on('open',go);
+}
+
+$('grid').onclick=e=>{
+  const el=e.target.closest('.c');if(!el)return;
+  const r=+el.dataset.r,c=+el.dataset.c,p=board[r][c];
+  if(phase=='setup'&&!myReady&&r>=5){
+    if(p){left[p.rank]++;board[r][c]=null}
+    else if(sel!=null&&left[sel]>0){
+      board[r][c]={own:true,rank:sel};left[sel]--;
+      if(!left[sel])sel=left.findIndex(n=>n>0);
+    }
+    render();
+  }else if(phase=='play'&&myTurn){
+    if(mv.some(m=>m[0]==r&&m[1]==c))doMove([r,c]);
+    else if(p&&p.own){from=[r,c];mv=legal(r,c);render()}
+  }
+};
+$('tray').onclick=e=>{const b=e.target.closest('button');if(b&&!b.disabled){sel=+b.dataset.i;render()}};
+$('rand').onclick=()=>{
+  for(let r=5;r<R;r++)for(let c=0;c<C;c++)board[r][c]=null;
+  const a=[];ARMY.forEach((n,i)=>{for(let k=0;k<n;k++)a.push(i)});
+  for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}
+  a.forEach((rk,i)=>board[5+(i/C|0)][i%C]={own:true,rank:rk});
+  left=ARMY.map(()=>0);sel=null;render();
+};
+$('ready').onclick=()=>{
+  myReady=true;send({t:'ready'});
+  setMsg('Waiting for your opponent to finish setup...');
+  render();tryStart();
+};
+
+$('host').onclick=()=>{
+  host=true;me='red';opp='blue';
+  const code=Math.random().toString(36).slice(2,7).toUpperCase();
+  $('lmsg').textContent='Creating game...';
+  peer=new Peer('stratego-'+code);
+  peer.on('open',()=>$('lmsg').innerHTML='Share this code with your opponent: <b style="font-size:26px">'+code+'</b><br>Waiting for them to join...');
+  peer.on('connection',c=>{if(!conn)wire(c)});
+  peer.on('error',e=>$('lmsg').textContent='Connection error ('+e.type+'). Reload and try again.');
+};
+$('join').onclick=()=>{
+  const code=$('code').value.trim().toUpperCase();
+  if(!code){$('lmsg').textContent='Enter the 5-character code first.';return}
+  host=false;me='blue';opp='red';
+  $('lmsg').textContent='Joining...';
+  peer=new Peer();
+  peer.on('open',()=>wire(peer.connect('stratego-'+code)));
+  peer.on('error',e=>$('lmsg').textContent='Could not connect ('+e.type+'). Check the code and try again.');
+};
+</script>
+</body>
+</html>
