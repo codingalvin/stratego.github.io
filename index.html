@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#141a10">
 <title>Stratego Online</title>
 <style>
 :root{--bg:#1c2117;--ink:#f0ead6;--red:#b5332a;--blue:#2d5ea6;--gold:#d8b24a;--grass:#6d8749;--zone:#7f9c58;--lake:#2b6a99}
@@ -40,15 +41,33 @@ input{padding:8px;border-radius:4px;border:0;width:130px;font:700 16px Georgia,s
 @keyframes shake{25%{transform:translateX(-3px)}75%{transform:translateX(3px)}}
 #banner{position:fixed;left:50%;top:14%;transform:translateX(-50%);background:rgba(20,10,5,.93);border:2px solid var(--gold);padding:12px 20px;border-radius:6px;font-size:20px;font-weight:700;z-index:9;max-width:90vw;text-align:center}
 @media(prefers-reduced-motion:reduce){.c.boom,.c.boom::after{animation:none}}
+body{background:radial-gradient(ellipse at top,#2c3a22,#141a10 70%) fixed}
+h1{font-size:36px;text-shadow:0 2px 0 #000,0 0 18px rgba(216,178,74,.35);margin-bottom:0}
+.tag{margin:0 0 12px;opacity:.7;font-style:italic}
+.card{background:rgba(0,0,0,.28);border:1px solid rgba(216,178,74,.45);border-radius:10px;padding:16px 14px;box-shadow:0 6px 24px rgba(0,0,0,.4)}
+.sep{opacity:.6;margin:10px 0 2px}
+button{transition:transform .12s,filter .12s;box-shadow:0 2px 0 rgba(0,0,0,.4)}
+button:not(:disabled):hover{transform:translateY(-1px);filter:brightness(1.1)}
+#bots button{color:#fff;min-width:150px}
+#bots button[data-lv="1"]{background:#4d8a43}
+#bots button[data-lv="2"]{background:#b98318}
+#bots button[data-lv="3"]{background:#a3342b}
+#grid{border:7px solid #5a4222;border-radius:8px;box-shadow:0 8px 28px rgba(0,0,0,.55),inset 0 0 0 1px #000}
+.c.lake{background:repeating-linear-gradient(135deg,#2b6a99 0 8px,#2f77ab 8px 16px)}
+.p{background-image:linear-gradient(rgba(255,255,255,.28),rgba(0,0,0,.22));box-shadow:0 2px 3px rgba(0,0,0,.55);border:1px solid rgba(0,0,0,.35)}
 </style>
 </head>
 <body>
 <h1>Stratego Online</h1>
+<p class="tag">Hide your flag. Find theirs.</p>
 
-<div id="lobby">
+<div id="lobby" class="card">
   <p>Two players, two devices. One creates a game and shares the code; the other joins with it.</p>
   <div class="row"><button id="host">Create game</button></div>
   <div class="row"><input id="code" placeholder="CODE" maxlength="5" aria-label="Game code"><button id="join">Join game</button></div>
+  <p class="sep">or play the computer</p>
+  <div class="row" id="bots"><button data-lv="1">Recruit (easy)</button><button data-lv="2">Officer (medium)</button><button data-lv="3">General (hard)</button></div>
+  <div class="row"><button id="muteL">Sound: on</button></div>
   <p id="lmsg" role="status"></p>
 </div>
 
@@ -66,7 +85,7 @@ input{padding:8px;border-radius:4px;border:0;width:130px;font:700 16px Georgia,s
   <p class="rules" id="legend"></p>
 </div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js" defer></script>
 <script>
 // Piece counts by rank. Index = rank: 0 Flag, 1 Spy, 2 Scout, 3 Miner, 4 Sergeant, 5 Lieutenant, 6 Captain, 7 Major, 8 Colonel, 9 General, 10 Marshal, 11 Bomb.
 // Edit this list to match the piece chart printed on your board.
@@ -80,20 +99,34 @@ const fl=p=>[R-1-p[0],C-1-p[1]];
 $('legend').innerHTML='<b>Pieces</b> (a higher number wins; the number shows on each piece):<br>'+ARMY.map((n,i)=>sym(i)+' '+NAMES[i]+' ×'+n).join(' &nbsp;|&nbsp; ');
 let peer,conn,host,me,opp,board,left,sel,phase,myTurn,myReady,oppReady,from=null,mv=[];
 let fxc=[],actx,muted=false,last=Date.now();
-function beep(f,d,type,v,t0){
+function beep(f,d,type,v,t0,dest){
   if(muted)return;
   try{
     actx=actx||new(window.AudioContext||window.webkitAudioContext)();
     const n=actx.currentTime+(t0||0),o=actx.createOscillator(),g=actx.createGain();
     o.type=type;o.frequency.value=f;
     g.gain.setValueAtTime(v,n);g.gain.exponentialRampToValueAtTime(.001,n+d);
-    o.connect(g);g.connect(actx.destination);o.start(n);o.stop(n+d);
+    o.connect(g);g.connect(dest||actx.destination);o.start(n);o.stop(n+d);
   }catch(e){}
 }
 const sMove=()=>beep(520,.08,'triangle',.1);
 const sHit=()=>{beep(140,.35,'sawtooth',.14);beep(90,.45,'square',.1,.05)};
 const sWin=()=>[523,659,784,1047].forEach((f,i)=>beep(f,.25,'triangle',.12,i*.15));
 const sLose=()=>[392,330,262,196].forEach((f,i)=>beep(f,.3,'sawtooth',.09,i*.2));
+const MEL=[[440,1],[523,1],[659,1],[523,1],[587,2],[494,1],[587,1],[523,2],[392,1],[440,1],[523,1],[440,1],[494,2],[392,2],[440,1],[523,1],[659,1],[784,1],[880,2],[784,1],[698,1],[659,2],[587,1],[494,1],[523,1],[587,1],[440,4]];
+let thT=null,mg=null;
+function stopTheme(){clearTimeout(thT);thT=null;try{mg&&mg.disconnect()}catch(e){}mg=null}
+function theme(){
+  if(thT||muted)return;
+  try{
+    actx=actx||new(window.AudioContext||window.webkitAudioContext)();
+    mg=actx.createGain();mg.connect(actx.destination);
+    const B=.38;let t=0;
+    MEL.forEach(([f,d])=>{beep(f,d*B*.92,'triangle',.08,t,mg);t+=d*B});
+    for(let i=0;i*B<t;i++){beep(i%2?165:110,B*.8,'square',.035,i*B,mg);if(i%2)beep(220,.05,'sawtooth',.03,i*B,mg)}
+    thT=setTimeout(()=>{thT=null;if(!$('lobby').hidden)theme()},t*1000-50);
+  }catch(e){thT=null}
+}
 function boom(cells,txt){
   fxc=cells;sHit();
   const b=$('banner');b.textContent='💥 '+txt;b.hidden=false;render();
@@ -107,12 +140,13 @@ const send=o=>{if(conn&&conn.open)conn.send(o)};
 
 function render(){
   let h='';
+  const mk=new Set(mv.map(m=>m[0]*C+m[1])),fk=new Set(fxc.map(m=>m[0]*C+m[1]));
   for(let r=0;r<R;r++)for(let c=0;c<C;c++){
     const p=board[r][c];let k='c';
     if(lake(r,c))k+=' lake';else if(phase=='setup'&&r>=5)k+=' zone';
     if(from&&from[0]==r&&from[1]==c)k+=' sel';
-    if(mv.some(m=>m[0]==r&&m[1]==c))k+=p?' atk':' mv';
-    if(fxc.some(m=>m[0]==r&&m[1]==c))k+=' boom';
+    if(mk.has(r*C+c))k+=p?' atk':' mv';
+    if(fk.has(r*C+c))k+=' boom';
     let i='';
     if(p){
       const show=p.own||p.rank!=null;
@@ -129,13 +163,13 @@ function render(){
   }
 }
 
-function legal(r,c){
-  const p=board[r][c],out=[];
+function legal(r,c,b=board){
+  const p=b[r][c],out=[];
   if(!p||!p.own||p.rank==0||p.rank==11)return out;
   for(const[dr,dc]of[[1,0],[-1,0],[0,1],[0,-1]]){
     let y=r+dr,x=c+dc;
     while(y>=0&&y<R&&x>=0&&x<C&&!lake(y,x)){
-      const t=board[y][x];
+      const t=b[y][x];
       if(t&&t.own)break;
       out.push([y,x]);
       if(t||p.rank!=2)break;
@@ -218,7 +252,7 @@ function onData(m){
 
 function startSetup(){
   board=Array.from({length:R},()=>Array(C).fill(null));
-  last=Date.now();left=[...ARMY];sel=2;phase='setup';myReady=false;oppReady=false;from=null;mv=[];
+  stopTheme();last=Date.now();left=[...ARMY];sel=2;phase='setup';myReady=false;oppReady=false;from=null;mv=[];
   $('lobby').hidden=true;$('game').hidden=false;
   $('you').textContent='You are '+me.toUpperCase()+'. Your pieces are at the bottom.';
   setMsg('Place all your pieces in your three rows, then press Ready.');
@@ -264,7 +298,92 @@ $('ready').onclick=()=>{
   render();tryStart();
 };
 
-$('mute').onclick=()=>{muted=!muted;$('mute').textContent='Sound: '+(muted?'off':'on')};
+function setMute(){
+  muted=!muted;
+  ['mute','muteL'].forEach(i=>$(i).textContent='Sound: '+(muted?'off':'on'));
+  if(muted)stopTheme();else if(!$('lobby').hidden)theme();
+}
+$('mute').onclick=setMute;$('muteL').onclick=setMute;
+try{document.addEventListener('pointerdown',()=>{if(!$('lobby').hidden)theme()},{once:true})}catch(e){}
+
+// Computer opponent. It speaks the same messages as a real opponent, from its own board view.
+const V=[0,3,1,3,2,3,4,5,7,9,12,2];
+function mkBot(lv){
+  const B=Array.from({length:R},()=>Array(C).fill(null));
+  let over=false,pend=null;
+  const out=(m,d)=>setTimeout(()=>{if(phase!='over')onData(JSON.parse(JSON.stringify(m)))},d+Math.random()*300);
+  const put=(r,c,k)=>{B[r][c]={own:true,rank:k}};
+  const pool=[];ARMY.forEach((n,i)=>{for(let k=0;k<n;k++)pool.push(i)});
+  const take=k=>pool.splice(pool.indexOf(k),1);
+  if(lv>1){
+    const fc=Math.random()*C|0;put(7,fc,0);take(0);
+    [[7,fc-1],[7,fc+1],[6,fc]].forEach(([r,c])=>{if(c>=0&&c<C&&pool.includes(11)){put(r,c,11);take(11)}});
+  }
+  for(let i=pool.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[pool[i],pool[j]]=[pool[j],pool[i]]}
+  for(let r=5;r<R;r++)for(let c=0;c<C;c++)if(!B[r][c])put(r,c,pool.pop());
+  for(let r=0;r<3;r++)for(let c=0;c<C;c++)B[r][c]={own:false,rank:null};
+
+  function pick(){
+    const all=[];
+    for(let r=0;r<R;r++)for(let c=0;c<C;c++){const p=B[r][c];if(p&&p.own)legal(r,c,B).forEach(t=>all.push([r,c,t]))}
+    if(!all.length)return null;
+    if(lv==1)return all[Math.random()*all.length|0];
+    let best=null,bs=-1e9;
+    for(const[r,c,t]of all){
+      const a=B[r][c].rank,x=B[t[0]][t[1]];let s=Math.random()*.5;
+      if(x){
+        if(x.rank!=null){const o=fight(a,x.rank);s+=o=='att'?(x.rank==0?1e3:V[x.rank]+6):o=='tie'?V[x.rank]-V[a]:-V[a]*1.5}
+        else if(lv==3&&!x.mv)s+=a==3?3:-V[a]*.6;
+        else s+=a>=8?V[a]*.15+1:a==2?2.5:-V[a]*.4;
+      }else{
+        s+=(r-t[0])*.15;
+        if(lv==3)for(const[dy,dx]of[[1,0],[-1,0],[0,1],[0,-1]]){
+          const e=(B[t[0]+dy]||[])[t[1]+dx];
+          if(e&&!e.own&&e.rank>0&&e.rank<11&&fight(e.rank,a)=='att')s-=V[a]*1.2;
+        }
+      }
+      if(s>bs){bs=s;best=[r,c,t]}
+    }
+    return best;
+  }
+  function act(){
+    if(over||phase!='play')return;
+    const m=pick();
+    if(!m){over=true;out({t:'lost'},300);return}
+    const[r,c,t]=m,p=B[r][c];
+    if(B[t[0]][t[1]]){pend=m;out({t:'attack',f:fl([r,c]),to:fl(t),a:p.rank},700)}
+    else{B[t[0]][t[1]]=p;B[r][c]=null;out({t:'move',f:fl([r,c]),to:fl(t),s:Math.abs(t[0]-r)+Math.abs(t[1]-c)>1},700)}
+  }
+  return m=>{
+    if(over)return;
+    if(m.t=='ready')out({t:'ready'},200);
+    else if(m.t=='move'){const p=B[m.f[0]][m.f[1]];if(m.s)p.rank=2;p.mv=true;B[m.to[0]][m.to[1]]=p;B[m.f[0]][m.f[1]]=null;setTimeout(act,150)}
+    else if(m.t=='attack'){
+      const mine=B[m.to[0]][m.to[1]],foe=B[m.f[0]][m.f[1]],d=mine.rank,res=fight(m.a,d);
+      foe.rank=m.a;foe.mv=true;
+      out({t:'result',f:m.f,to:m.to,d,res,o:d==0},250);
+      B[m.f[0]][m.f[1]]=null;
+      if(res=='att')B[m.to[0]][m.to[1]]=foe;else if(res=='tie')B[m.to[0]][m.to[1]]=null;
+      if(d==0)over=true;else setTimeout(act,900);
+    }
+    else if(m.t=='result'){
+      const[r,c,t]=pend,mine=B[r][c];B[r][c]=null;
+      if(m.res=='att')B[t[0]][t[1]]=mine;
+      else if(m.res=='tie')B[t[0]][t[1]]=null;
+      else{const e=B[t[0]][t[1]];e.rank=m.d;e.mv=true}
+      if(m.o)over=true;
+    }
+    else if(m.t=='lost')over=true;
+  };
+}
+function startBot(lv){
+  host=true;me='red';opp='blue';
+  const bot=mkBot(lv);
+  conn={open:true,close(){},send:m=>bot(JSON.parse(JSON.stringify(m)))};
+  startSetup();
+  $('you').textContent='You are RED vs the computer ('+['','Recruit','Officer','General'][lv]+'). Your pieces are at the bottom.';
+}
+$('bots').onclick=e=>{const b=e.target.closest('button');if(b)startBot(+b.dataset.lv)};
 // Games left idle for 24 hours are closed automatically.
 setInterval(()=>{
   if(conn&&phase&&phase!='over'&&Date.now()-last>864e5){
