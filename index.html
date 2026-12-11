@@ -58,6 +58,10 @@ button:not(:disabled):hover{transform:translateY(-1px);filter:brightness(1.1)}
 select{padding:6px;border-radius:4px;border:0;font:14px Georgia,serif}
 .opts{display:flex;gap:12px;flex-wrap:wrap;justify-content:center;margin:8px 0 4px}
 .opts label{display:flex;flex-direction:column;font-size:13px;text-align:left;gap:3px}
+.chip{display:inline-block;min-width:26px;padding:2px 6px;margin:2px;border-radius:4px;color:#fff;font-weight:700;font-size:13px;text-align:center}
+.chip.red{background:var(--red)}
+.chip.blue{background:var(--blue)}
+#lost{margin-top:10px;text-align:left;font-size:14px;padding:8px 12px}
 </style>
 </head>
 <body>
@@ -85,6 +89,7 @@ select{padding:6px;border-radius:4px;border:0;font:14px Georgia,serif}
   <div id="banner" hidden role="alert"></div>
   <div id="grid"></div>
   <p id="msg" role="status"></p>
+  <div id="lost" class="card" hidden></div>
   <div id="setupbar">
     <div id="tray"></div>
     <div class="row"><button id="rand">Randomize</button><button id="ready">Ready</button></div>
@@ -111,7 +116,7 @@ function ftxt(ac,a,dc,d,res){
   return res=='att'?`${A} captured ${D}. ${cap(ac)} wins!`:res=='def'?`${A} attacked ${D} and lost. ${cap(dc)} wins!`:`${A} and ${D} destroyed each other. It's a tie!`;
 }
 const other=c=>c=='red'?'blue':'red';
-let opts=null;
+let opts=null,lost={me:[],opp:[]};
 function readOpts(){
   const f=$('oFirst').value||'me';
   return{hostFirst:f=='me'?true:f=='opp'?false:Math.random()<.5,reveal:($('oRev').value||'1')=='1',hc:$('oCol').value||'red'};
@@ -172,6 +177,14 @@ function render(){
     $('ready').disabled=myReady||left.some(n=>n>0);
     $('rand').disabled=myReady;
   }
+  panel();
+}
+function panel(){
+  const L=$('lost');L.hidden=phase=='setup';
+  if(phase=='setup')return;
+  const all=board.flat(),mineN=all.filter(p=>p&&p.own).length,oppN=all.filter(p=>p&&!p.own).length;
+  const row=(who,n,col,a)=>`<div><b>${who}</b> (${n} left): ${a.length?a.slice().sort((x,y)=>y-x).map(k=>`<span class="chip ${col}">${lab(k)}</span>`).join(''):'<i>none yet</i>'}</div>`;
+  L.innerHTML=row('Your lost pieces',mineN,me,lost.me)+row("Opponent's lost pieces",oppN,opp,lost.opp);
 }
 
 function legal(r,c,b=board){
@@ -198,7 +211,13 @@ function fight(a,d){
   return a>d?'att':a<d?'def':'tie';
 }
 
-function end(t,w){phase='over';myTurn=false;from=null;mv=[];setMsg(t);render();if(w===true)sWin();else if(w===false)sLose()}
+function revealMine(){
+  if(!board)return;
+  const p=[];
+  board.forEach((row,r)=>row.forEach((x,c)=>{if(x&&x.own){const q=fl([r,c]);p.push([q[0],q[1],x.rank])}}));
+  send({t:'reveal',p});
+}
+function end(t,w){revealMine();phase='over';myTurn=false;from=null;mv=[];setMsg(t);render();if(w===true)sWin();else if(w===false)sLose()}
 function turn(t){
   myTurn=true;from=null;mv=[];last=Date.now();
   if(!hasMoves()){send({t:'lost'});end('You have no legal moves. You lose.',false);return}
@@ -248,6 +267,7 @@ function onData(m){
     if(res=='att')board[t[0]][t[1]]=foe;
     else if(res=='tie')board[t[0]][t[1]]=null;
     if(res=='att'&&!opts.reveal)foe.rank=null;
+    if(res!='def')lost.me.push(d);if(res!='att')lost.opp.push(a);
     boom([t],txt);
     if(d==0)end('Your flag was captured. You lose.',false);else turn(txt);
   }
@@ -258,16 +278,18 @@ function onData(m){
     if(m.res=='att')board[t[0]][t[1]]=mine;
     else if(m.res=='tie')board[t[0]][t[1]]=null;
     else board[t[0]][t[1]].rank=opts.reveal?m.d:null;
+    if(m.res!='att')lost.me.push(mine.rank);if(m.res!='def')lost.opp.push(m.d);
     boom([t],txt);
     if(m.o)end('You captured the flag. You win!',true);
     else{from=null;mv=[];setMsg(txt+" Opponent's move.");render()}
   }
   else if(m.t=='lost')end('Your opponent has no legal moves. You win!',true);
+  else if(m.t=='reveal'){m.p.forEach(([r,c,k])=>{const x=board[r][c];if(x&&!x.own)x.rank=k});render()}
 }
 
 function startSetup(){
   board=Array.from({length:R},()=>Array(C).fill(null));
-  last=Date.now();left=[...ARMY];sel=2;phase='setup';myReady=false;oppReady=false;from=null;mv=[];
+  lost={me:[],opp:[]};last=Date.now();left=[...ARMY];sel=2;phase='setup';myReady=false;oppReady=false;from=null;mv=[];
   $('lobby').hidden=true;$('game').hidden=false;
   $('you').textContent=youText();
   setMsg('Place all your pieces in your three rows, then press Ready.');
@@ -365,6 +387,10 @@ function mkBot(lv){
     else{B[t[0]][t[1]]=p;B[r][c]=null;out({t:'move',f:fl([r,c]),to:fl(t),s:Math.abs(t[0]-r)+Math.abs(t[1]-c)>1},700)}
   }
   const rx=m=>{
+    if(m.t=='reveal'){
+      const p=[];B.forEach((row,r)=>row.forEach((x,c)=>{if(x&&x.own){const q=fl([r,c]);p.push([q[0],q[1],x.rank])}}));
+      setTimeout(()=>onData({t:'reveal',p}),50);return;
+    }
     if(over)return;
     if(m.t=='ready')out({t:'ready'},200);
     else if(m.t=='move'){const p=B[m.f[0]][m.f[1]];if(m.s)p.rank=2;p.mv=true;B[m.to[0]][m.to[1]]=p;B[m.f[0]][m.f[1]]=null;setTimeout(act,150)}
