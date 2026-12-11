@@ -39,7 +39,8 @@ input{padding:8px;border-radius:4px;border:0;width:130px;font:700 16px Georgia,s
 .c.boom::after{content:'💥';position:absolute;font-size:clamp(20px,7vw,40px);animation:pop 1s ease-out forwards;pointer-events:none}
 @keyframes pop{0%{transform:scale(.2);opacity:1}60%{transform:scale(1.4);opacity:1}100%{transform:scale(1.8);opacity:0}}
 @keyframes shake{25%{transform:translateX(-3px)}75%{transform:translateX(3px)}}
-#banner{position:fixed;left:50%;top:14%;transform:translateX(-50%);background:rgba(20,10,5,.93);border:2px solid var(--gold);padding:12px 20px;border-radius:6px;font-size:20px;font-weight:700;z-index:9;max-width:90vw;text-align:center}
+#bbox{min-height:50px;margin-top:6px}
+#banner{background:rgba(20,10,5,.93);border:2px solid var(--gold);padding:8px 12px;border-radius:6px;font-size:16px;font-weight:700;text-align:center}
 @media(prefers-reduced-motion:reduce){.c.boom,.c.boom::after{animation:none}}
 body{background:radial-gradient(ellipse at top,#2c3a22,#141a10 70%) fixed}
 h1{font-size:36px;text-shadow:0 2px 0 #000,0 0 18px rgba(216,178,74,.35);margin-bottom:0}
@@ -62,6 +63,8 @@ select{padding:6px;border-radius:4px;border:0;font:14px Georgia,serif}
 .chip.red{background:var(--red)}
 .chip.blue{background:var(--blue)}
 #lost{margin-top:10px;text-align:left;font-size:14px;padding:8px 12px}
+#modes button{background:#37402c;color:var(--ink)}
+#modes button.on{background:var(--gold);color:#241d08}
 </style>
 </head>
 <body>
@@ -71,6 +74,7 @@ select{padding:6px;border-radius:4px;border:0;font:14px Georgia,serif}
 <div id="lobby" class="card">
   <p>Two players, two devices. One creates a game and shares the code; the other joins with it.</p>
   <p class="sep">Game options (used when you create a game or play the computer)</p>
+  <div class="row" id="modes"><button id="mCls" class="on">Classic (30 pieces)</button><button id="mStd">Standard Stratego (40 pieces)</button></div>
   <div class="opts">
     <label>Who moves first<select id="oFirst"><option value="me">Me</option><option value="opp">My opponent</option><option value="rand">Random</option></select></label>
     <label>My colour<select id="oCol"><option value="red">Red</option><option value="blue">Blue</option></select></label>
@@ -86,8 +90,8 @@ select{padding:6px;border-radius:4px;border:0;font:14px Georgia,serif}
 <div id="game" hidden>
   <p id="you"></p>
   <div class="row"><button id="mute">Sound: on</button></div>
-  <div id="banner" hidden role="alert"></div>
   <div id="grid"></div>
+  <div id="bbox"><div id="banner" hidden role="alert"></div></div>
   <p id="msg" role="status"></p>
   <div id="lost" class="card" hidden></div>
   <div id="setupbar">
@@ -102,31 +106,39 @@ select{padding:6px;border-radius:4px;border:0;font:14px Georgia,serif}
 <script>
 // Piece counts by rank. Index = rank: 0 Flag, 1 Spy, 2 Scout, 3 Miner, 4 Sergeant, 5 Lieutenant, 6 Captain, 7 Major, 8 Colonel, 9 General, 10 Marshal, 11 Bomb.
 // Edit this list to match the piece chart printed on your board.
-const ARMY=[1,1,5,3,3,3,2,2,2,1,1,6];
+// Classic (30 pieces): counts from one review of the edition; the Trap count (5) is inferred. Edit to match your set.
+const ARMY30=[1,1,5,4,2,2,3,3,2,1,1,5];
+// Standard Stratego: 40 pieces on a 10x10 board.
+const ARMY40=[1,1,8,5,4,4,4,3,2,1,1,6];
+let ARMY=ARMY30;
 // Only confirmed names are shown; pieces with a blank name show just their number.
 const NAMES=['Flag','Assassin','','','','','','','','Mage','Dragon','Trap'];
 const lab=r=>sym(r)+(NAMES[r]?' '+NAMES[r]:'');
-const R=8,C=10;
+let R=8,C=10,ROWS=3,std=false;
 const $=id=>document.getElementById(id);
 const sym=r=>r==0?'🚩':r==11?'💣':r==1?'S':r;
-const lake=(r,c)=>(r==3||r==4)&&[2,3,6,7].includes(c);
+const lake=(r,c)=>(r==ROWS||r==R-ROWS-1)&&[2,3,6,7].includes(c);
 const cap=x=>x[0].toUpperCase()+x.slice(1);
 function ftxt(ac,a,dc,d,res){
   const A=cap(ac)+"'s "+lab(a),D=cap(dc)+"'s "+lab(d);
   return res=='att'?`${A} captured ${D}. ${cap(ac)} wins!`:res=='def'?`${A} attacked ${D} and lost. ${cap(dc)} wins!`:`${A} and ${D} destroyed each other. It's a tie!`;
 }
 const other=c=>c=='red'?'blue':'red';
-let opts=null,lost={me:[],opp:[]};
+let stdSel=false,opts=null,lost={me:[],opp:[]};
 function readOpts(){
   const f=$('oFirst').value||'me';
-  return{hostFirst:f=='me'?true:f=='opp'?false:Math.random()<.5,reveal:($('oRev').value||'1')=='1',hc:$('oCol').value||'red'};
+  return{std:stdSel,hostFirst:f=='me'?true:f=='opp'?false:Math.random()<.5,reveal:($('oRev').value||'1')=='1',hc:$('oCol').value||'red'};
 }
 function youText(){
   if(!opts)return 'Connected. Waiting for the game settings...';
-  return 'You are '+me.toUpperCase()+'. Your pieces are at the bottom. '+(host===opts.hostFirst?'You move first.':'Your opponent moves first.')+' '+(opts.reveal?'A piece that survives a fight stays revealed.':'A piece that survives a fight is hidden again, so remember it!');
+  return (std?'Standard Stratego (40 pieces). ':'Classic (30 pieces). ')+'You are '+me.toUpperCase()+'. Your pieces are at the bottom. '+(host===opts.hostFirst?'You move first.':'Your opponent moves first.')+' '+(opts.reveal?'A piece that survives a fight stays revealed.':'A piece that survives a fight is hidden again, so remember it!');
 }
 const fl=p=>[R-1-p[0],C-1-p[1]];
-$('legend').innerHTML='<b>Pieces</b> (a higher number wins; the number shows on each piece):<br>'+ARMY.map((n,i)=>lab(i)+' ×'+n).join(' &nbsp;|&nbsp; ');
+function setLegend(){
+  $('legend').innerHTML='<b>Pieces</b> (a higher number wins; the number shows on each piece):<br>'+ARMY.map((n,i)=>lab(i)+' ×'+n).join(' &nbsp;|&nbsp; ');
+}
+function setMode(v){std=v;R=v?10:8;ROWS=v?4:3;ARMY=v?ARMY40:ARMY30;setLegend()}
+setLegend();
 let peer,conn,host,me,opp,board,left,sel,phase,myTurn,myReady,oppReady,from=null,mv=[];
 let fxc=[],actx,muted=false,last=Date.now();
 function beep(f,d,type,v,t0){
@@ -148,7 +160,7 @@ function boom(cells,txt){
   const b=$('banner');b.textContent='💥 '+txt;b.hidden=false;render();
   clearTimeout(boom.a);clearTimeout(boom.b);
   boom.a=setTimeout(()=>{fxc=[];if(phase!='setup')render()},1100);
-  boom.b=setTimeout(()=>{b.hidden=true},2800);
+  boom.b=setTimeout(()=>{b.hidden=true},4500);
 }
 
 const setMsg=s=>$('msg').textContent=s;
@@ -159,7 +171,7 @@ function render(){
   const mk=new Set(mv.map(m=>m[0]*C+m[1])),fk=new Set(fxc.map(m=>m[0]*C+m[1]));
   for(let r=0;r<R;r++)for(let c=0;c<C;c++){
     const p=board[r][c];let k='c';
-    if(lake(r,c))k+=' lake';else if(phase=='setup'&&r>=5)k+=' zone';
+    if(lake(r,c))k+=' lake';else if(phase=='setup'&&r>=R-ROWS)k+=' zone';
     if(from&&from[0]==r&&from[1]==c)k+=' sel';
     if(mk.has(r*C+c))k+=p?' atk':' mv';
     if(fk.has(r*C+c))k+=' boom';
@@ -226,7 +238,7 @@ function turn(t){
 
 function tryStart(){
   if(!(myReady&&oppReady&&opts))return;
-  for(let r=0;r<3;r++)for(let c=0;c<C;c++)board[r][c]={own:false,rank:null};
+  for(let r=0;r<ROWS;r++)for(let c=0;c<C;c++)board[r][c]={own:false,rank:null};
   phase='play';myTurn=host===opts.hostFirst;
   setMsg(myTurn?'Battle begins. You move first.':'Battle begins. Your opponent moves first.');
   render();
@@ -249,7 +261,9 @@ function doMove(t){
 
 function onData(m){
   if(m.t=='hello'){if(host)send({t:'cfg',o:opts})}
-  else if(m.t=='cfg'){opts=m.o;me=other(opts.hc);opp=opts.hc;$('you').textContent=youText();render();tryStart()}
+  else if(m.t=='cfg'){opts=m.o;me=other(opts.hc);opp=opts.hc;
+    if(opts.std!==std){setMode(opts.std);board=Array.from({length:R},()=>Array(C).fill(null));left=[...ARMY];sel=2}
+    $('you').textContent=youText();render();tryStart()}
   else if(m.t=='ready'){oppReady=true;tryStart()}
   else if(m.t=='move'){
     const f=m.f,t=m.to,p=board[f[0]][f[1]];
@@ -284,7 +298,7 @@ function onData(m){
     else{from=null;mv=[];setMsg(txt+" Opponent's move.");render()}
   }
   else if(m.t=='lost')end('Your opponent has no legal moves. You win!',true);
-  else if(m.t=='reveal'){m.p.forEach(([r,c,k])=>{const x=board[r][c];if(x&&!x.own)x.rank=k});render()}
+  else if(m.t=='reveal'){m.p.forEach(([r,c,k])=>{const x=board[r][c];if(x&&!x.own)x.rank=k});setMsg($('msg').textContent+' All of your opponent\'s pieces are now revealed.');render()}
 }
 
 function startSetup(){
@@ -292,7 +306,7 @@ function startSetup(){
   lost={me:[],opp:[]};last=Date.now();left=[...ARMY];sel=2;phase='setup';myReady=false;oppReady=false;from=null;mv=[];
   $('lobby').hidden=true;$('game').hidden=false;
   $('you').textContent=youText();
-  setMsg('Place all your pieces in your three rows, then press Ready.');
+  setMsg('Place all your pieces in your rows at the bottom, then press Ready.');
   render();
 }
 
@@ -310,7 +324,7 @@ function wire(c){
 $('grid').onclick=e=>{
   const el=e.target.closest('.c');if(!el)return;
   const r=+el.dataset.r,c=+el.dataset.c,p=board[r][c];
-  if(phase=='setup'&&!myReady&&r>=5){
+  if(phase=='setup'&&!myReady&&r>=R-ROWS){
     if(p){left[p.rank]++;board[r][c]=null}
     else if(sel!=null&&left[sel]>0){
       board[r][c]={own:true,rank:sel};left[sel]--;
@@ -324,10 +338,10 @@ $('grid').onclick=e=>{
 };
 $('tray').onclick=e=>{const b=e.target.closest('button');if(b&&!b.disabled){sel=+b.dataset.i;render()}};
 $('rand').onclick=()=>{
-  for(let r=5;r<R;r++)for(let c=0;c<C;c++)board[r][c]=null;
+  for(let r=R-ROWS;r<R;r++)for(let c=0;c<C;c++)board[r][c]=null;
   const a=[];ARMY.forEach((n,i)=>{for(let k=0;k<n;k++)a.push(i)});
   for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}
-  a.forEach((rk,i)=>board[5+(i/C|0)][i%C]={own:true,rank:rk});
+  a.forEach((rk,i)=>board[R-ROWS+(i/C|0)][i%C]={own:true,rank:rk});
   left=ARMY.map(()=>0);sel=null;render();
 };
 $('ready').onclick=()=>{
@@ -348,12 +362,12 @@ function mkBot(lv){
   const pool=[];ARMY.forEach((n,i)=>{for(let k=0;k<n;k++)pool.push(i)});
   const take=k=>pool.splice(pool.indexOf(k),1);
   if(lv>1){
-    const fc=Math.random()*C|0;put(7,fc,0);take(0);
-    [[7,fc-1],[7,fc+1],[6,fc]].forEach(([r,c])=>{if(c>=0&&c<C&&pool.includes(11)){put(r,c,11);take(11)}});
+    const fc=Math.random()*C|0;put(R-1,fc,0);take(0);
+    [[R-1,fc-1],[R-1,fc+1],[R-2,fc]].forEach(([r,c])=>{if(c>=0&&c<C&&pool.includes(11)){put(r,c,11);take(11)}});
   }
   for(let i=pool.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[pool[i],pool[j]]=[pool[j],pool[i]]}
-  for(let r=5;r<R;r++)for(let c=0;c<C;c++)if(!B[r][c])put(r,c,pool.pop());
-  for(let r=0;r<3;r++)for(let c=0;c<C;c++)B[r][c]={own:false,rank:null};
+  for(let r=R-ROWS;r<R;r++)for(let c=0;c<C;c++)if(!B[r][c])put(r,c,pool.pop());
+  for(let r=0;r<ROWS;r++)for(let c=0;c<C;c++)B[r][c]={own:false,rank:null};
 
   function pick(){
     const all=[];
@@ -415,12 +429,13 @@ function mkBot(lv){
   return rx;
 }
 function startBot(lv){
-  opts=readOpts();host=true;me=opts.hc;opp=other(me);
+  opts=readOpts();setMode(opts.std);host=true;me=opts.hc;opp=other(me);
   const bot=mkBot(lv);
   conn={open:true,close(){},go:()=>bot.go(),send:m=>bot(JSON.parse(JSON.stringify(m)))};
   startSetup();
   $('you').textContent=youText()+' Opponent: computer ('+['','Recruit','Officer','General'][lv]+').';
 }
+$('modes').onclick=e=>{const b=e.target.closest('button');if(!b)return;stdSel=b.id=='mStd';$('mCls').className=stdSel?'':'on';$('mStd').className=stdSel?'on':''};
 $('bots').onclick=e=>{const b=e.target.closest('button');if(b)startBot(+b.dataset.lv)};
 // Games left idle for 24 hours are closed automatically.
 setInterval(()=>{
@@ -431,22 +446,24 @@ setInterval(()=>{
 },60000);
 
 $('host').onclick=()=>{
-  opts=readOpts();host=true;me=opts.hc;opp=other(me);
+  opts=readOpts();setMode(opts.std);host=true;me=opts.hc;opp=other(me);
+  $('host').disabled=true;$('join').disabled=true;
   const code=Math.random().toString(36).slice(2,7).toUpperCase();
   $('lmsg').textContent='Creating game...';
   peer=new Peer('stratego-'+code);
   peer.on('open',()=>$('lmsg').innerHTML='Share this code with your opponent: <b style="font-size:26px">'+code+'</b><br>Waiting for them to join...');
   peer.on('connection',c=>{if(!conn)wire(c)});
-  peer.on('error',e=>$('lmsg').textContent='Connection error ('+e.type+'). Reload and try again.');
+  peer.on('error',e=>$('lmsg').textContent='Connection error ('+e.type+'). Reload the page and try again.');
 };
 $('join').onclick=()=>{
   const code=$('code').value.trim().toUpperCase();
   if(!code){$('lmsg').textContent='Enter the 5-character code first.';return}
   host=false;me='blue';opp='red';opts=null;
+  $('host').disabled=true;$('join').disabled=true;
   $('lmsg').textContent='Joining...';
   peer=new Peer();
   peer.on('open',()=>wire(peer.connect('stratego-'+code)));
-  peer.on('error',e=>$('lmsg').textContent='Could not connect ('+e.type+'). Check the code and try again.');
+  peer.on('error',e=>{$('lmsg').textContent='Could not connect ('+e.type+'). Check the code and try again.';$('host').disabled=false;$('join').disabled=false;try{peer.destroy()}catch(x){}});
 };
 </script>
 </body>
