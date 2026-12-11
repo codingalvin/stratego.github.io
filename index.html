@@ -89,7 +89,7 @@ select{padding:6px;border-radius:4px;border:0;font:14px Georgia,serif}
     <div id="tray"></div>
     <div class="row"><button id="rand">Randomize</button><button id="ready">Ready</button></div>
   </div>
-  <p class="rules">Scout (2) moves any distance in a straight line. Miner (3) defuses bombs. Spy (S) defeats the Marshal only when the Spy attacks. Flag and Bombs cannot move.</p>
+  <p class="rules">The 2 moves any distance in a straight line. The 3 defuses traps (💣). The Assassin (S) defeats the Dragon (10) only when the Assassin attacks. The Flag and Traps cannot move.</p>
   <p class="rules" id="legend"></p>
 </div>
 
@@ -98,14 +98,16 @@ select{padding:6px;border-radius:4px;border:0;font:14px Georgia,serif}
 // Piece counts by rank. Index = rank: 0 Flag, 1 Spy, 2 Scout, 3 Miner, 4 Sergeant, 5 Lieutenant, 6 Captain, 7 Major, 8 Colonel, 9 General, 10 Marshal, 11 Bomb.
 // Edit this list to match the piece chart printed on your board.
 const ARMY=[1,1,5,3,3,3,2,2,2,1,1,6];
-const NAMES=['Flag','Spy','Scout','Miner','Sergeant','Lieutenant','Captain','Major','Colonel','General','Marshal','Bomb'];
+// Only confirmed names are shown; pieces with a blank name show just their number.
+const NAMES=['Flag','Assassin','','','','','','','','Mage','Dragon','Trap'];
+const lab=r=>sym(r)+(NAMES[r]?' '+NAMES[r]:'');
 const R=8,C=10;
 const $=id=>document.getElementById(id);
 const sym=r=>r==0?'🚩':r==11?'💣':r==1?'S':r;
 const lake=(r,c)=>(r==3||r==4)&&[2,3,6,7].includes(c);
 const cap=x=>x[0].toUpperCase()+x.slice(1);
 function ftxt(ac,a,dc,d,res){
-  const A=cap(ac)+"'s "+sym(a),D=cap(dc)+"'s "+sym(d);
+  const A=cap(ac)+"'s "+lab(a),D=cap(dc)+"'s "+lab(d);
   return res=='att'?`${A} captured ${D}. ${cap(ac)} wins!`:res=='def'?`${A} attacked ${D} and lost. ${cap(dc)} wins!`:`${A} and ${D} destroyed each other. It's a tie!`;
 }
 const other=c=>c=='red'?'blue':'red';
@@ -119,7 +121,7 @@ function youText(){
   return 'You are '+me.toUpperCase()+'. Your pieces are at the bottom. '+(host===opts.hostFirst?'You move first.':'Your opponent moves first.')+' '+(opts.reveal?'A piece that survives a fight stays revealed.':'A piece that survives a fight is hidden again, so remember it!');
 }
 const fl=p=>[R-1-p[0],C-1-p[1]];
-$('legend').innerHTML='<b>Pieces</b> (a higher number wins; the number shows on each piece):<br>'+ARMY.map((n,i)=>sym(i)+' '+NAMES[i]+' ×'+n).join(' &nbsp;|&nbsp; ');
+$('legend').innerHTML='<b>Pieces</b> (a higher number wins; the number shows on each piece):<br>'+ARMY.map((n,i)=>lab(i)+' ×'+n).join(' &nbsp;|&nbsp; ');
 let peer,conn,host,me,opp,board,left,sel,phase,myTurn,myReady,oppReady,from=null,mv=[];
 let fxc=[],actx,muted=false,last=Date.now();
 function beep(f,d,type,v,t0){
@@ -159,14 +161,14 @@ function render(){
     let i='';
     if(p){
       const show=p.own||p.rank!=null;
-      i=`<div class="p ${p.own?me:opp}${p.own?'':' foe'}">${show?sym(p.rank):''}</div>`;
+      i=`<div class="p ${p.own?me:opp}${p.own?'':' foe'}">${show?sym(p.rank)+(NAMES[p.rank]?'<small>'+NAMES[p.rank]+'</small>':''):''}</div>`;
     }
     h+=`<div class="${k}" data-r="${r}" data-c="${c}">${i}</div>`;
   }
   $('grid').innerHTML=h;
   $('setupbar').hidden=phase!='setup';
   if(phase=='setup'){
-    $('tray').innerHTML=ARMY.map((_,i)=>`<button data-i="${i}" class="${sel==i?'on':''}" ${left[i]&&!myReady?'':'disabled'}>${sym(i)} ×${left[i]}</button>`).join('');
+    $('tray').innerHTML=ARMY.map((_,i)=>`<button data-i="${i}" class="${sel==i?'on':''}" ${left[i]&&!myReady?'':'disabled'}>${lab(i)} ×${left[i]}</button>`).join('');
     $('ready').disabled=myReady||left.some(n=>n>0);
     $('rand').disabled=myReady;
   }
