@@ -55,6 +55,9 @@ button:not(:disabled):hover{transform:translateY(-1px);filter:brightness(1.1)}
 #grid{border:7px solid #5a4222;border-radius:8px;box-shadow:0 8px 28px rgba(0,0,0,.55),inset 0 0 0 1px #000}
 .c.lake{background:repeating-linear-gradient(135deg,#2b6a99 0 8px,#2f77ab 8px 16px)}
 .p{background-image:linear-gradient(rgba(255,255,255,.28),rgba(0,0,0,.22));box-shadow:0 2px 3px rgba(0,0,0,.55);border:1px solid rgba(0,0,0,.35)}
+select{padding:6px;border-radius:4px;border:0;font:14px Georgia,serif}
+.opts{display:flex;gap:12px;flex-wrap:wrap;justify-content:center;margin:8px 0 4px}
+.opts label{display:flex;flex-direction:column;font-size:13px;text-align:left;gap:3px}
 </style>
 </head>
 <body>
@@ -63,6 +66,12 @@ button:not(:disabled):hover{transform:translateY(-1px);filter:brightness(1.1)}
 
 <div id="lobby" class="card">
   <p>Two players, two devices. One creates a game and shares the code; the other joins with it.</p>
+  <p class="sep">Game options (used when you create a game or play the computer)</p>
+  <div class="opts">
+    <label>Who moves first<select id="oFirst"><option value="me">Me</option><option value="opp">My opponent</option><option value="rand">Random</option></select></label>
+    <label>My colour<select id="oCol"><option value="red">Red</option><option value="blue">Blue</option></select></label>
+    <label>After a fight<select id="oRev"><option value="1">Surviving piece stays revealed</option><option value="0">Surviving piece is hidden again</option></select></label>
+  </div>
   <div class="row"><button id="host">Create game</button></div>
   <div class="row"><input id="code" placeholder="CODE" maxlength="5" aria-label="Game code"><button id="join">Join game</button></div>
   <p class="sep">or play the computer</p>
@@ -98,6 +107,16 @@ const cap=x=>x[0].toUpperCase()+x.slice(1);
 function ftxt(ac,a,dc,d,res){
   const A=cap(ac)+"'s "+sym(a),D=cap(dc)+"'s "+sym(d);
   return res=='att'?`${A} captured ${D}. ${cap(ac)} wins!`:res=='def'?`${A} attacked ${D} and lost. ${cap(dc)} wins!`:`${A} and ${D} destroyed each other. It's a tie!`;
+}
+const other=c=>c=='red'?'blue':'red';
+let opts=null;
+function readOpts(){
+  const f=$('oFirst').value||'me';
+  return{hostFirst:f=='me'?true:f=='opp'?false:Math.random()<.5,reveal:($('oRev').value||'1')=='1',hc:$('oCol').value||'red'};
+}
+function youText(){
+  if(!opts)return 'Connected. Waiting for the game settings...';
+  return 'You are '+me.toUpperCase()+'. Your pieces are at the bottom. '+(host===opts.hostFirst?'You move first.':'Your opponent moves first.')+' '+(opts.reveal?'A piece that survives a fight stays revealed.':'A piece that survives a fight is hidden again, so remember it!');
 }
 const fl=p=>[R-1-p[0],C-1-p[1]];
 $('legend').innerHTML='<b>Pieces</b> (a higher number wins; the number shows on each piece):<br>'+ARMY.map((n,i)=>sym(i)+' '+NAMES[i]+' ×'+n).join(' &nbsp;|&nbsp; ');
@@ -185,11 +204,12 @@ function turn(t){
 }
 
 function tryStart(){
-  if(!(myReady&&oppReady))return;
+  if(!(myReady&&oppReady&&opts))return;
   for(let r=0;r<3;r++)for(let c=0;c<C;c++)board[r][c]={own:false,rank:null};
-  phase='play';myTurn=host;
-  setMsg(host?'Battle begins. Red moves first, so you go first.':'Battle begins. Red moves first; wait for your opponent.');
+  phase='play';myTurn=host===opts.hostFirst;
+  setMsg(myTurn?'Battle begins. You move first.':'Battle begins. Your opponent moves first.');
   render();
+  if(!myTurn&&conn.go)conn.go();
 }
 
 function doMove(t){
@@ -207,7 +227,9 @@ function doMove(t){
 }
 
 function onData(m){
-  if(m.t=='ready'){oppReady=true;tryStart()}
+  if(m.t=='hello'){if(host)send({t:'cfg',o:opts})}
+  else if(m.t=='cfg'){opts=m.o;me=other(opts.hc);opp=opts.hc;$('you').textContent=youText();render();tryStart()}
+  else if(m.t=='ready'){oppReady=true;tryStart()}
   else if(m.t=='move'){
     const f=m.f,t=m.to,p=board[f[0]][f[1]];
     if(m.s)p.rank=2;
@@ -223,6 +245,7 @@ function onData(m){
     board[f[0]][f[1]]=null;
     if(res=='att')board[t[0]][t[1]]=foe;
     else if(res=='tie')board[t[0]][t[1]]=null;
+    if(res=='att'&&!opts.reveal)foe.rank=null;
     boom([t],txt);
     if(d==0)end('Your flag was captured. You lose.',false);else turn(txt);
   }
@@ -232,7 +255,7 @@ function onData(m){
     const txt=ftxt(me,mine.rank,opp,m.d,m.res);
     if(m.res=='att')board[t[0]][t[1]]=mine;
     else if(m.res=='tie')board[t[0]][t[1]]=null;
-    else board[t[0]][t[1]].rank=m.d;
+    else board[t[0]][t[1]].rank=opts.reveal?m.d:null;
     boom([t],txt);
     if(m.o)end('You captured the flag. You win!',true);
     else{from=null;mv=[];setMsg(txt+" Opponent's move.");render()}
@@ -244,7 +267,7 @@ function startSetup(){
   board=Array.from({length:R},()=>Array(C).fill(null));
   last=Date.now();left=[...ARMY];sel=2;phase='setup';myReady=false;oppReady=false;from=null;mv=[];
   $('lobby').hidden=true;$('game').hidden=false;
-  $('you').textContent='You are '+me.toUpperCase()+'. Your pieces are at the bottom.';
+  $('you').textContent=youText();
   setMsg('Place all your pieces in your three rows, then press Ready.');
   render();
 }
@@ -254,6 +277,7 @@ function wire(c){
   const go=()=>{
     startSetup();
     c.on('data',onData);
+    if(!host)send({t:'hello'});
     c.on('close',()=>{if(phase!='over')end('Your opponent disconnected.')});
   };
   c.open?go():c.on('open',go);
@@ -338,7 +362,7 @@ function mkBot(lv){
     if(B[t[0]][t[1]]){pend=m;out({t:'attack',f:fl([r,c]),to:fl(t),a:p.rank},700)}
     else{B[t[0]][t[1]]=p;B[r][c]=null;out({t:'move',f:fl([r,c]),to:fl(t),s:Math.abs(t[0]-r)+Math.abs(t[1]-c)>1},700)}
   }
-  return m=>{
+  const rx=m=>{
     if(over)return;
     if(m.t=='ready')out({t:'ready'},200);
     else if(m.t=='move'){const p=B[m.f[0]][m.f[1]];if(m.s)p.rank=2;p.mv=true;B[m.to[0]][m.to[1]]=p;B[m.f[0]][m.f[1]]=null;setTimeout(act,150)}
@@ -359,13 +383,15 @@ function mkBot(lv){
     }
     else if(m.t=='lost')over=true;
   };
+  rx.go=()=>setTimeout(act,700);
+  return rx;
 }
 function startBot(lv){
-  host=true;me='red';opp='blue';
+  opts=readOpts();host=true;me=opts.hc;opp=other(me);
   const bot=mkBot(lv);
-  conn={open:true,close(){},send:m=>bot(JSON.parse(JSON.stringify(m)))};
+  conn={open:true,close(){},go:()=>bot.go(),send:m=>bot(JSON.parse(JSON.stringify(m)))};
   startSetup();
-  $('you').textContent='You are RED vs the computer ('+['','Recruit','Officer','General'][lv]+'). Your pieces are at the bottom.';
+  $('you').textContent=youText()+' Opponent: computer ('+['','Recruit','Officer','General'][lv]+').';
 }
 $('bots').onclick=e=>{const b=e.target.closest('button');if(b)startBot(+b.dataset.lv)};
 // Games left idle for 24 hours are closed automatically.
@@ -377,7 +403,7 @@ setInterval(()=>{
 },60000);
 
 $('host').onclick=()=>{
-  host=true;me='red';opp='blue';
+  opts=readOpts();host=true;me=opts.hc;opp=other(me);
   const code=Math.random().toString(36).slice(2,7).toUpperCase();
   $('lmsg').textContent='Creating game...';
   peer=new Peer('stratego-'+code);
@@ -388,7 +414,7 @@ $('host').onclick=()=>{
 $('join').onclick=()=>{
   const code=$('code').value.trim().toUpperCase();
   if(!code){$('lmsg').textContent='Enter the 5-character code first.';return}
-  host=false;me='blue';opp='red';
+  host=false;me='blue';opp='red';opts=null;
   $('lmsg').textContent='Joining...';
   peer=new Peer();
   peer.on('open',()=>wire(peer.connect('stratego-'+code)));
