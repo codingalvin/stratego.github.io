@@ -67,7 +67,6 @@ button:not(:disabled):hover{transform:translateY(-1px);filter:brightness(1.1)}
   <div class="row"><input id="code" placeholder="CODE" maxlength="5" aria-label="Game code"><button id="join">Join game</button></div>
   <p class="sep">or play the computer</p>
   <div class="row" id="bots"><button data-lv="1">Recruit (easy)</button><button data-lv="2">Officer (medium)</button><button data-lv="3">General (hard)</button></div>
-  <div class="row"><button id="muteL">Sound: on</button></div>
   <p id="lmsg" role="status"></p>
 </div>
 
@@ -95,38 +94,29 @@ const R=8,C=10;
 const $=id=>document.getElementById(id);
 const sym=r=>r==0?'🚩':r==11?'💣':r==1?'S':r;
 const lake=(r,c)=>(r==3||r==4)&&[2,3,6,7].includes(c);
+const cap=x=>x[0].toUpperCase()+x.slice(1);
+function ftxt(ac,a,dc,d,res){
+  const A=cap(ac)+"'s "+sym(a),D=cap(dc)+"'s "+sym(d);
+  return res=='att'?`${A} captured ${D}. ${cap(ac)} wins!`:res=='def'?`${A} attacked ${D} and lost. ${cap(dc)} wins!`:`${A} and ${D} destroyed each other. It's a tie!`;
+}
 const fl=p=>[R-1-p[0],C-1-p[1]];
 $('legend').innerHTML='<b>Pieces</b> (a higher number wins; the number shows on each piece):<br>'+ARMY.map((n,i)=>sym(i)+' '+NAMES[i]+' ×'+n).join(' &nbsp;|&nbsp; ');
 let peer,conn,host,me,opp,board,left,sel,phase,myTurn,myReady,oppReady,from=null,mv=[];
 let fxc=[],actx,muted=false,last=Date.now();
-function beep(f,d,type,v,t0,dest){
+function beep(f,d,type,v,t0){
   if(muted)return;
   try{
     actx=actx||new(window.AudioContext||window.webkitAudioContext)();
     const n=actx.currentTime+(t0||0),o=actx.createOscillator(),g=actx.createGain();
     o.type=type;o.frequency.value=f;
     g.gain.setValueAtTime(v,n);g.gain.exponentialRampToValueAtTime(.001,n+d);
-    o.connect(g);g.connect(dest||actx.destination);o.start(n);o.stop(n+d);
+    o.connect(g);g.connect(actx.destination);o.start(n);o.stop(n+d);
   }catch(e){}
 }
 const sMove=()=>beep(520,.08,'triangle',.1);
 const sHit=()=>{beep(140,.35,'sawtooth',.14);beep(90,.45,'square',.1,.05)};
 const sWin=()=>[523,659,784,1047].forEach((f,i)=>beep(f,.25,'triangle',.12,i*.15));
 const sLose=()=>[392,330,262,196].forEach((f,i)=>beep(f,.3,'sawtooth',.09,i*.2));
-const MEL=[[440,1],[523,1],[659,1],[523,1],[587,2],[494,1],[587,1],[523,2],[392,1],[440,1],[523,1],[440,1],[494,2],[392,2],[440,1],[523,1],[659,1],[784,1],[880,2],[784,1],[698,1],[659,2],[587,1],[494,1],[523,1],[587,1],[440,4]];
-let thT=null,mg=null;
-function stopTheme(){clearTimeout(thT);thT=null;try{mg&&mg.disconnect()}catch(e){}mg=null}
-function theme(){
-  if(thT||muted)return;
-  try{
-    actx=actx||new(window.AudioContext||window.webkitAudioContext)();
-    mg=actx.createGain();mg.connect(actx.destination);
-    const B=.38;let t=0;
-    MEL.forEach(([f,d])=>{beep(f,d*B*.92,'triangle',.08,t,mg);t+=d*B});
-    for(let i=0;i*B<t;i++){beep(i%2?165:110,B*.8,'square',.035,i*B,mg);if(i%2)beep(220,.05,'sawtooth',.03,i*B,mg)}
-    thT=setTimeout(()=>{thT=null;if(!$('lobby').hidden)theme()},t*1000-50);
-  }catch(e){thT=null}
-}
 function boom(cells,txt){
   fxc=cells;sHit();
   const b=$('banner');b.textContent='💥 '+txt;b.hidden=false;render();
@@ -150,14 +140,14 @@ function render(){
     let i='';
     if(p){
       const show=p.own||p.rank!=null;
-      i=`<div class="p ${p.own?me:opp}${p.own?'':' foe'}">${show?sym(p.rank)+'<small>'+NAMES[p.rank].slice(0,4)+'</small>':''}</div>`;
+      i=`<div class="p ${p.own?me:opp}${p.own?'':' foe'}">${show?sym(p.rank):''}</div>`;
     }
     h+=`<div class="${k}" data-r="${r}" data-c="${c}">${i}</div>`;
   }
   $('grid').innerHTML=h;
   $('setupbar').hidden=phase!='setup';
   if(phase=='setup'){
-    $('tray').innerHTML=ARMY.map((_,i)=>`<button data-i="${i}" class="${sel==i?'on':''}" ${left[i]&&!myReady?'':'disabled'}>${sym(i)} ${NAMES[i]} ×${left[i]}</button>`).join('');
+    $('tray').innerHTML=ARMY.map((_,i)=>`<button data-i="${i}" class="${sel==i?'on':''}" ${left[i]&&!myReady?'':'disabled'}>${sym(i)} ×${left[i]}</button>`).join('');
     $('ready').disabled=myReady||left.some(n=>n>0);
     $('rand').disabled=myReady;
   }
@@ -229,7 +219,7 @@ function onData(m){
     const d=mine.rank,a=m.a,res=fight(a,d);
     foe.rank=a;
     send({t:'result',f:m.f,to:m.to,d,res,o:d==0});
-    const txt=res=='att'?`Their ${NAMES[a]} captured your ${NAMES[d]}!`:res=='def'?`Their ${NAMES[a]} was defeated by your ${NAMES[d]}!`:`Their ${NAMES[a]} and your ${NAMES[d]} destroyed each other!`;
+    const txt=ftxt(opp,a,me,d,res);
     board[f[0]][f[1]]=null;
     if(res=='att')board[t[0]][t[1]]=foe;
     else if(res=='tie')board[t[0]][t[1]]=null;
@@ -239,7 +229,7 @@ function onData(m){
   else if(m.t=='result'){
     const f=fl(m.f),t=fl(m.to),mine=board[f[0]][f[1]];
     board[f[0]][f[1]]=null;
-    const txt=m.res=='att'?`Your ${NAMES[mine.rank]} captured their ${NAMES[m.d]}!`:m.res=='def'?`Your ${NAMES[mine.rank]} was defeated by their ${NAMES[m.d]}!`:`Your ${NAMES[mine.rank]} and their ${NAMES[m.d]} destroyed each other!`;
+    const txt=ftxt(me,mine.rank,opp,m.d,m.res);
     if(m.res=='att')board[t[0]][t[1]]=mine;
     else if(m.res=='tie')board[t[0]][t[1]]=null;
     else board[t[0]][t[1]].rank=m.d;
@@ -252,7 +242,7 @@ function onData(m){
 
 function startSetup(){
   board=Array.from({length:R},()=>Array(C).fill(null));
-  stopTheme();last=Date.now();left=[...ARMY];sel=2;phase='setup';myReady=false;oppReady=false;from=null;mv=[];
+  last=Date.now();left=[...ARMY];sel=2;phase='setup';myReady=false;oppReady=false;from=null;mv=[];
   $('lobby').hidden=true;$('game').hidden=false;
   $('you').textContent='You are '+me.toUpperCase()+'. Your pieces are at the bottom.';
   setMsg('Place all your pieces in your three rows, then press Ready.');
@@ -298,13 +288,7 @@ $('ready').onclick=()=>{
   render();tryStart();
 };
 
-function setMute(){
-  muted=!muted;
-  ['mute','muteL'].forEach(i=>$(i).textContent='Sound: '+(muted?'off':'on'));
-  if(muted)stopTheme();else if(!$('lobby').hidden)theme();
-}
-$('mute').onclick=setMute;$('muteL').onclick=setMute;
-try{document.addEventListener('pointerdown',()=>{if(!$('lobby').hidden)theme()},{once:true})}catch(e){}
+$('mute').onclick=()=>{muted=!muted;$('mute').textContent='Sound: '+(muted?'off':'on')};
 
 // Computer opponent. It speaks the same messages as a real opponent, from its own board view.
 const V=[0,3,1,3,2,3,4,5,7,9,12,2];
